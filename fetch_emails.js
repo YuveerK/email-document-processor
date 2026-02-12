@@ -35,7 +35,7 @@ const YEARS_TO_INCLUDE =
 
 const CACHE_PATH = path.join(__dirname, "cache.json");
 const DOWNLOAD_DIR =
-  process.env.DOWNLOAD_DIR || path.join(__dirname, "downloads_2025_2026");
+  process.env.DOWNLOAD_DIR || path.join(__dirname, "downloaded_attachments");
 
 const OLLAMA_HOST = process.env.OLLAMA_HOST || "http://127.0.0.1:11434";
 const OLLAMA_MODEL = process.env.OLLAMA_MODEL || "llama3";

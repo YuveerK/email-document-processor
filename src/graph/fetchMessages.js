@@ -12,8 +12,7 @@ async function fetchAllMessagesFromSender({
     .api("/me/messages")
     .filter(`from/emailAddress/address eq '${senderEmail}'`)
     .select("id,subject,receivedDateTime,hasAttachments")
-    .orderby("receivedDateTime desc")
-    .top(pageSize);
+    .top(pageSize); // set pageSize=25 or 50
 
   while (true) {
     log("INFO", `GRAPH    │ requesting messages page ${page}...`);

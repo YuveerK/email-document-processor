@@ -1,7 +1,7 @@
-require("dotenv").config();
+const path = require("path");
+require("dotenv").config({ path: path.resolve(__dirname, "..", ".env") });
 
 const fs = require("fs");
-const path = require("path");
 
 const config = require("./config");
 const { createLogger } = require("./logger");
@@ -160,9 +160,11 @@ async function run() {
       if (metas.length === 0) continue;
 
       // Only file attachments
-      const fileMetas = metas.filter(
-        (a) => a["@odata.type"] === "#microsoft.graph.fileAttachment",
-      );
+      const fileMetas = metas.filter((a) => {
+        if (a["@odata.type"])
+          return a["@odata.type"] === "#microsoft.graph.fileAttachment";
+        return typeof a.contentType === "string" && a.contentType.length > 0;
+      });
 
       // Download + classify with concurrency
       await promisePool(

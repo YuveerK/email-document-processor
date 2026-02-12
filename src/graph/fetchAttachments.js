@@ -1,16 +1,16 @@
+// src/graph/fetchAttachments.js
+
 async function fetchAttachmentMetas({ client, messageId }) {
-  // Keep payload small: no contentBytes here
   return client
     .api(`/me/messages/${messageId}/attachments`)
-    .select("id,name,@odata.type,contentType,size")
+    .select("id,name,contentType,size")
     .get();
 }
 
 async function fetchFileAttachmentContent({ client, messageId, attachmentId }) {
-  // Fetch contentBytes only when we need it
+  // Do NOT $select contentBytes (fails because base type is microsoft.graph.attachment)
   return client
     .api(`/me/messages/${messageId}/attachments/${attachmentId}`)
-    .select("id,name,@odata.type,contentBytes")
     .get();
 }
 

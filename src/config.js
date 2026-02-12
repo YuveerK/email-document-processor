@@ -26,7 +26,7 @@ module.exports = {
 
   DOWNLOAD_DIR:
     process.env.DOWNLOAD_DIR ||
-    path.join(__dirname, "..", "downloads_2025_2026"),
+    path.join(__dirname, "..", "downloaded_attachments"),
 
   LOG_LEVEL: (process.env.LOG_LEVEL || "DEBUG").toUpperCase(),
   LOG_DIR: process.env.LOG_DIR || path.join(__dirname, "..", "logs"),
