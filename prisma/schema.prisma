@@ -1,0 +1,49 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+model RunLog {
+  id          BigInt   @id @default(autoincrement())
+  runId       String   @db.VarChar(64)
+  sequence    BigInt
+  level       String   @db.VarChar(10)
+  scope       String?  @db.VarChar(32)
+  eventType   String?  @db.VarChar(32)
+  phase       String?  @db.VarChar(64)
+  step        String?  @db.VarChar(32)
+  logKey      String?  @db.VarChar(64)
+  logValue    String?  @db.Text
+  summary     String?  @db.Text
+  message     String   @db.Text
+  formatted   String?  @db.Text
+  details     Json?
+  app         String   @default("email-document-processor") @db.VarChar(64)
+  environment String   @default("development") @db.VarChar(32)
+  host        String?  @db.VarChar(255)
+  pid         Int?
+  fileName    String?  @db.VarChar(512)
+  filePath    String?  @db.VarChar(1024)
+  fileExt     String?  @db.VarChar(32)
+  mimeType    String?  @db.VarChar(255)
+  fileSize    BigInt?
+  fileCategory String? @db.VarChar(32)
+  messageId   String?  @db.VarChar(255)
+  attachmentId String? @db.VarChar(255)
+  emailSubject String? @db.Text
+  emailDate   DateTime?
+  loggedAt    DateTime @default(now())
+  createdAt   DateTime @default(now())
+
+  @@index([runId, sequence], map: "idx_runlog_runid_sequence")
+  @@index([runId, loggedAt], map: "idx_runlog_runid_loggedat")
+  @@index([level, loggedAt], map: "idx_runlog_level_loggedat")
+  @@index([scope, loggedAt], map: "idx_runlog_scope_loggedat")
+  @@index([eventType, loggedAt], map: "idx_runlog_eventtype_loggedat")
+  @@index([fileName, loggedAt], map: "idx_runlog_filename_loggedat")
+  @@index([fileCategory, loggedAt], map: "idx_runlog_filecategory_loggedat")
+  @@index([messageId, loggedAt], map: "idx_runlog_messageid_loggedat")
+}

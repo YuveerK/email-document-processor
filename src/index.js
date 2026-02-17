@@ -21,12 +21,33 @@ const {
 
 const { createOllamaClient } = require("./classify/ollamaClient");
 const { classifyPdf } = require("./classify/classifyPdf");
+const { createPrismaClient } = require("./db/prismaClient");
+const { createDbLogWriter } = require("./db/logWriter");
+
+function getFileExt(fileName) {
+  if (!fileName || !fileName.includes(".")) return null;
+  return fileName.split(".").pop().toLowerCase();
+}
 
 async function run() {
+  const prisma =
+    config.DB_LOGGING_ENABLED && config.DATABASE_URL
+      ? createPrismaClient({ databaseUrl: config.DATABASE_URL })
+      : null;
+  const dbLogWriter = createDbLogWriter({
+    prisma,
+    runId: config.RUN_ID,
+    minLevel: config.LOG_LEVEL,
+  });
+
   const logger = createLogger({
     level: config.LOG_LEVEL,
     logDir: config.LOG_DIR,
     logFilePath: config.LOG_FILE_PATH,
+    onLog: dbLogWriter
+      ? ({ level, message, formatted, loggedAt, meta }) =>
+          dbLogWriter.write({ level, message, formatted, loggedAt, meta })
+      : null,
   });
   const { log, banner, section, step, kv, line } = logger;
 
@@ -46,7 +67,11 @@ async function run() {
   kv("Ollama host", config.OLLAMA_HOST);
   kv("Ollama model", config.OLLAMA_MODEL);
   kv("Log level", config.LOG_LEVEL);
-  log("INFO", line("═"));
+  kv(
+    "DB logging",
+    dbLogWriter ? "ENABLED (Prisma + MySQL)" : "DISABLED (no DATABASE_URL)",
+  );
+  log("INFO", line("â•"));
 
   const stats = {
     emailsTotalFromSender: 0,
@@ -97,16 +122,16 @@ async function run() {
       );
       log(
         "INFO",
-        `FILTER   │ keeping years: ${Array.from(config.YEARS_TO_INCLUDE).sort().join(", ")}`,
+        `FILTER   â”‚ keeping years: ${Array.from(config.YEARS_TO_INCLUDE).sort().join(", ")}`,
       );
     } else {
-      log("INFO", "FILTER   │ keeping ALL years");
+      log("INFO", "FILTER   â”‚ keeping ALL years");
     }
 
     stats.emailsAfterYearFilter = filtered.length;
     log(
       "INFO",
-      `FILTER   │ emails after year filter: ${stats.emailsAfterYearFilter}/${stats.emailsTotalFromSender}`,
+      `FILTER   â”‚ emails after year filter: ${stats.emailsAfterYearFilter}/${stats.emailsTotalFromSender}`,
     );
 
     const emailsWithAttachments = filtered.filter(
@@ -116,13 +141,13 @@ async function run() {
 
     log(
       "INFO",
-      `FILTER   │ emails with attachments: ${stats.emailsWithAttachments}/${stats.emailsAfterYearFilter}`,
+      `FILTER   â”‚ emails with attachments: ${stats.emailsWithAttachments}/${stats.emailsAfterYearFilter}`,
     );
 
     if (emailsWithAttachments.length === 0) {
       log(
         "WARN",
-        "FILTER   │ No emails with attachments found. Task finished.",
+        "FILTER   â”‚ No emails with attachments found. Task finished.",
       );
       return;
     }
@@ -141,14 +166,27 @@ async function run() {
       const year = safeYear(msg.receivedDateTime);
       const datePrefix = safeDatePrefix(msg.receivedDateTime);
       const subject = msg.subject || "(no subject)";
+      log("DEBUG", `EMAIL_META | messageId=${msg.id}`, {
+        eventType: "email_meta",
+        messageId: msg.id,
+        emailSubject: subject,
+        emailDate: msg.receivedDateTime,
+        details: {
+          emailIndex,
+          totalEmails: emailsWithAttachments.length,
+          hasAttachments: msg.hasAttachments,
+          year,
+          datePrefix,
+        },
+      });
 
       log(
         "INFO",
-        `EMAIL    │ ${emailIndex}/${emailsWithAttachments.length} | ${datePrefix} | ${year} | "${subject}"`,
+        `EMAIL    â”‚ ${emailIndex}/${emailsWithAttachments.length} | ${datePrefix} | ${year} | "${subject}"`,
       );
       log(
         "DEBUG",
-        `EMAIL    │ id=${msg.id} hasAttachments=${msg.hasAttachments}`,
+        `EMAIL    â”‚ id=${msg.id} hasAttachments=${msg.hasAttachments}`,
       );
 
       const metasRes = await fetchAttachmentMetas({
@@ -156,7 +194,7 @@ async function run() {
         messageId: msg.id,
       });
       const metas = metasRes?.value || [];
-      log("INFO", `EMAIL    │ attachments found: ${metas.length}`);
+      log("INFO", `EMAIL    â”‚ attachments found: ${metas.length}`);
       if (metas.length === 0) continue;
 
       // Only file attachments
@@ -177,10 +215,33 @@ async function run() {
           const safeName = sanitizeFileName(name);
           const fileName = `${datePrefix}_${safeName}`;
           const isPdf = fileName.toLowerCase().endsWith(".pdf");
+          const fileExt = getFileExt(fileName);
 
           log(
             "DEBUG",
-            `ATTACH   │ ${emailIndex}.${attachmentIndex} meta name="${safeName}"`,
+            `ATTACH_META | messageId=${msg.id} attachmentId=${meta.id || "unknown"} file=${fileName}`,
+            {
+              eventType: "attachment_meta",
+              messageId: msg.id,
+              attachmentId: meta.id || null,
+              emailSubject: subject,
+              emailDate: msg.receivedDateTime,
+              fileName,
+              fileExt,
+              mimeType: meta.contentType || null,
+              fileSize: typeof meta.size === "number" ? meta.size : null,
+              details: {
+                emailIndex,
+                attachmentIndex,
+                graphMetaSize: meta.size ?? null,
+                isPdf,
+              },
+            },
+          );
+
+          log(
+            "DEBUG",
+            `ATTACH   â”‚ ${emailIndex}.${attachmentIndex} meta name="${safeName}"`,
           );
 
           // Fetch contentBytes only now
@@ -198,14 +259,58 @@ async function run() {
 
           log(
             "INFO",
-            `ATTACH   │ ${emailIndex}.${attachmentIndex} saved (${buffer.length} bytes) -> ${tempPath}`,
+            `ATTACH   â”‚ ${emailIndex}.${attachmentIndex} saved (${buffer.length} bytes) -> ${tempPath}`,
+          );
+
+          log(
+            "INFO",
+            `FILE_SAVED_META | messageId=${msg.id} attachmentId=${meta.id || "unknown"} file=${fileName}`,
+            {
+              eventType: "file_saved",
+              messageId: msg.id,
+              attachmentId: meta.id || null,
+              emailSubject: subject,
+              emailDate: msg.receivedDateTime,
+              fileName,
+              filePath: tempPath,
+              fileExt,
+              mimeType: meta.contentType || null,
+              fileSize: buffer.length,
+              fileCategory: isPdf ? "PDF" : "NON_PDF",
+              details: {
+                emailIndex,
+                attachmentIndex,
+                isPdf,
+              },
+            },
           );
 
           if (!isPdf) {
             stats.nonPdfFiles++;
             log(
               "INFO",
-              `FILE     │ ${emailIndex}.${attachmentIndex} non-PDF saved: ${fileName}`,
+              `FILE     | ${emailIndex}.${attachmentIndex} non-PDF saved: ${fileName}`,
+            );
+            log(
+              "INFO",
+              `FILE_CLASS_META | messageId=${msg.id} attachmentId=${meta.id || "unknown"} category=NON_PDF`,
+              {
+                eventType: "file_categorized",
+                messageId: msg.id,
+                attachmentId: meta.id || null,
+                emailSubject: subject,
+                emailDate: msg.receivedDateTime,
+                fileName,
+                filePath: tempPath,
+                fileExt,
+                mimeType: meta.contentType || null,
+                fileSize: buffer.length,
+                fileCategory: "NON_PDF",
+                details: {
+                  emailIndex,
+                  attachmentIndex,
+                },
+              },
             );
             return;
           }
@@ -227,6 +332,29 @@ async function run() {
 
           const finalPath = path.join(categoryDir, fileName);
           fs.renameSync(tempPath, finalPath);
+          log(
+            "INFO",
+            `FILE_CLASS_META | messageId=${msg.id} attachmentId=${meta.id || "unknown"} category=${category}`,
+            {
+              eventType: "file_categorized",
+              messageId: msg.id,
+              attachmentId: meta.id || null,
+              emailSubject: subject,
+              emailDate: msg.receivedDateTime,
+              fileName,
+              filePath: finalPath,
+              fileExt,
+              mimeType: meta.contentType || null,
+              fileSize: buffer.length,
+              fileCategory: category,
+              details: {
+                emailIndex,
+                attachmentIndex,
+                tempPath,
+                finalPath,
+              },
+            },
+          );
 
           if (category === "INVOICE") stats.invoices++;
           else if (category === "QUOTE") stats.quotes++;
@@ -236,7 +364,7 @@ async function run() {
 
           log(
             "INFO",
-            `PDF      │ ${emailIndex}.${attachmentIndex} done category=${category}`,
+            `PDF      â”‚ ${emailIndex}.${attachmentIndex} done category=${category}`,
           );
         },
       );
@@ -247,59 +375,62 @@ async function run() {
 
     const duration = ((Date.now() - startTime) / 1000).toFixed(1);
 
-    log("INFO", line("═"));
-    log("INFO", "SUMMARY  │ RESULTS");
-    log("INFO", line("═"));
-    log("INFO", `SUMMARY  │ Duration                 : ${duration}s`);
-    log("INFO", `SUMMARY  │ Sender                   : ${config.SENDER_EMAIL}`);
+    log("INFO", line("â•"));
+    log("INFO", "SUMMARY  â”‚ RESULTS");
+    log("INFO", line("â•"));
+    log("INFO", `SUMMARY  â”‚ Duration                 : ${duration}s`);
+    log("INFO", `SUMMARY  â”‚ Sender                   : ${config.SENDER_EMAIL}`);
     log(
       "INFO",
-      `SUMMARY  │ Years included           : ${
+      `SUMMARY  â”‚ Years included           : ${
         config.YEARS_TO_INCLUDE
           ? Array.from(config.YEARS_TO_INCLUDE).sort().join(", ")
           : "ALL"
       }`,
     );
-    log("INFO", line("─"));
+    log("INFO", line("â”€"));
     log(
       "INFO",
-      `SUMMARY  │ Emails fetched (sender)  : ${stats.emailsTotalFromSender}`,
+      `SUMMARY  â”‚ Emails fetched (sender)  : ${stats.emailsTotalFromSender}`,
     );
     log(
       "INFO",
-      `SUMMARY  │ Emails after year filter : ${stats.emailsAfterYearFilter}`,
+      `SUMMARY  â”‚ Emails after year filter : ${stats.emailsAfterYearFilter}`,
     );
     log(
       "INFO",
-      `SUMMARY  │ Emails w/ attachments    : ${stats.emailsWithAttachments}`,
+      `SUMMARY  â”‚ Emails w/ attachments    : ${stats.emailsWithAttachments}`,
     );
-    log("INFO", line("─"));
+    log("INFO", line("â”€"));
     log(
       "INFO",
-      `SUMMARY  │ Attachments downloaded   : ${stats.attachmentsTotal}`,
+      `SUMMARY  â”‚ Attachments downloaded   : ${stats.attachmentsTotal}`,
     );
-    log("INFO", `SUMMARY  │ PDFs processed           : ${stats.pdfs}`);
-    log("INFO", `SUMMARY  │   - Invoices             : ${stats.invoices}`);
-    log("INFO", `SUMMARY  │   - Quotes               : ${stats.quotes}`);
-    log("INFO", `SUMMARY  │   - Other PDFs           : ${stats.otherPdfs}`);
-    log("INFO", `SUMMARY  │   - Empty PDFs           : ${stats.emptyPdfs}`);
-    log("INFO", `SUMMARY  │ Non-PDF files            : ${stats.nonPdfFiles}`);
-    log("INFO", `SUMMARY  │ PDF parse errors         : ${stats.errors}`);
-    log("INFO", line("─"));
-    log("INFO", `SUMMARY  │ Output folder            : ${config.DOWNLOAD_DIR}`);
+    log("INFO", `SUMMARY  â”‚ PDFs processed           : ${stats.pdfs}`);
+    log("INFO", `SUMMARY  â”‚   - Invoices             : ${stats.invoices}`);
+    log("INFO", `SUMMARY  â”‚   - Quotes               : ${stats.quotes}`);
+    log("INFO", `SUMMARY  â”‚   - Other PDFs           : ${stats.otherPdfs}`);
+    log("INFO", `SUMMARY  â”‚   - Empty PDFs           : ${stats.emptyPdfs}`);
+    log("INFO", `SUMMARY  â”‚ Non-PDF files            : ${stats.nonPdfFiles}`);
+    log("INFO", `SUMMARY  â”‚ PDF parse errors         : ${stats.errors}`);
+    log("INFO", line("â”€"));
+    log("INFO", `SUMMARY  â”‚ Output folder            : ${config.DOWNLOAD_DIR}`);
     log(
       "INFO",
-      `SUMMARY  │ Log file                 : ${config.LOG_FILE_PATH}`,
+      `SUMMARY  â”‚ Log file                 : ${config.LOG_FILE_PATH}`,
     );
-    log("INFO", line("═"));
+    log("INFO", line("â•"));
 
-    step("5/5", "Done ✅");
-    log("INFO", "RUN      │ Finished successfully");
-    log("INFO", line("═"));
+    step("5/5", "Done âœ…");
+    log("INFO", "RUN      â”‚ Finished successfully");
+    log("INFO", line("â•"));
   } catch (error) {
-    logger.log("ERROR", `RUN      │ [CRITICAL ERROR] ${error.message}`);
+    logger.log("ERROR", `RUN      â”‚ [CRITICAL ERROR] ${error.message}`);
     logger.log("ERROR", error.stack || String(error));
-    logger.log("ERROR", `RUN      │ Log file: ${config.LOG_FILE_PATH}`);
+    logger.log("ERROR", `RUN      â”‚ Log file: ${config.LOG_FILE_PATH}`);
+  } finally {
+    if (dbLogWriter) await dbLogWriter.shutdown();
+    if (prisma) await prisma.$disconnect();
   }
 }
 

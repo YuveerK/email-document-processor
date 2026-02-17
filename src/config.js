@@ -53,4 +53,8 @@ module.exports = {
   OLLAMA_HOST: process.env.OLLAMA_HOST || "http://127.0.0.1:11434",
   OLLAMA_MODEL: process.env.OLLAMA_MODEL || "llama3",
   OLLAMA_TIMEOUT_MS: Number(process.env.OLLAMA_TIMEOUT_MS || 15_000),
+
+  DATABASE_URL: process.env.DATABASE_URL || "",
+  DB_LOGGING_ENABLED:
+    (process.env.DB_LOGGING_ENABLED || "true").toLowerCase() === "true",
 };
